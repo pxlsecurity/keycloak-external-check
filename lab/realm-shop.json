@@ -1,0 +1,22 @@
+{
+  "realm": "shop",
+  "enabled": true,
+  "registrationAllowed": true,
+  "resetPasswordAllowed": true,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": false,
+  "sslRequired": "none",
+  "clients": [
+    {"clientId": "shop-web", "publicClient": true, "standardFlowEnabled": true, "implicitFlowEnabled": true,
+     "directAccessGrantsEnabled": true, "redirectUris": ["*"], "webOrigins": ["*"]},
+    {"clientId": "shop-mobile", "publicClient": true, "standardFlowEnabled": true, "implicitFlowEnabled": false,
+     "directAccessGrantsEnabled": false, "redirectUris": ["https://app.example.com/*"],
+     "attributes": {"pkce.code.challenge.method": "S256"}},
+    {"clientId": "shop-api", "publicClient": false, "secret": "lab-client-secret-not-real", "standardFlowEnabled": false,
+     "serviceAccountsEnabled": true, "directAccessGrantsEnabled": false}
+  ],
+  "users": [
+    {"username": "maria", "enabled": true, "email": "maria@shop.example", "firstName": "Maria", "lastName": "Lab",
+     "credentials": [{"type": "password", "value": "lab-Password-1", "temporary": false}]}
+  ]
+}

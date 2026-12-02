@@ -1,0 +1,13 @@
+{
+  "realm": "careful",
+  "enabled": true,
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "bruteForceProtected": true,
+  "sslRequired": "none",
+  "clients": [
+    {"clientId": "portal", "publicClient": true, "standardFlowEnabled": true, "implicitFlowEnabled": false,
+     "directAccessGrantsEnabled": false, "redirectUris": ["https://portal.example.com/callback"],
+     "attributes": {"pkce.code.challenge.method": "S256"}}
+  ]
+}

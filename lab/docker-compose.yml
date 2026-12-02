@@ -1,0 +1,14 @@
+# A Keycloak that is misconfigured on purpose, for trying keycloak-external-check. Reachable only from this machine.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.0
+    command: ["start-dev", "--import-realm", "--health-enabled=true", "--metrics-enabled=true"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: lab-admin-not-real
+    ports:
+      - "127.0.0.1:8085:8080"
+      - "127.0.0.1:9005:9000"
+    volumes:
+      - ./realm-shop.json:/opt/keycloak/data/import/realm-shop.json:ro
+      - ./realm-careful.json:/opt/keycloak/data/import/realm-careful.json:ro
