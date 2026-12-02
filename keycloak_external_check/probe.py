@@ -56,10 +56,12 @@ def page_facts(text):
         error = html.unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
     return {
         "error": error,
-        "login_form": 'id="kc-form-login"' in text or 'name="username"' in text,
+        # the form's address is set by Keycloak, not by the theme, so it is the reliable sign of a sign-in page
+        "login_form": "login-actions/authenticate" in text or 'id="kc-form-login"' in text,
         "registration": "login-actions/registration" in text,
         "reset": "login-actions/reset-credentials" in text,
-        "identity_providers": sorted(set(re.findall(r'id="social-([A-Za-z0-9_.-]+)"', text))),
+        "identity_providers": sorted(set(re.findall(r'id="social-([A-Za-z0-9_.-]+)"', text))
+                                     | set(re.findall(r"/broker/([A-Za-z0-9_.-]+)/login", text))),
     }
 
 
@@ -89,11 +91,11 @@ class Probe:
         """Keycloak lives at / (current versions) or /auth (versions before 17, and some installations)."""
         candidates = [hint] if hint is not None else ["", "/auth"]
         for base in candidates:
+            self.base = base
             for realm in realms + ["master"]:
-                resp = self.get(f"{base}/realms/{quote(realm)}")
-                if resp.status == 200 and '"realm"' in resp.text:
-                    self.base = base
+                if self.realm_exists(realm):
                     return True
+        self.base = ""
         if hint is None:
             # master may be hidden: an unknown realm on a Keycloak answers 404 with a JSON error
             for base in candidates:
@@ -135,7 +137,11 @@ class Probe:
     # -- realm -----------------------------------------------------------------------------------------------
     def realm_exists(self, realm):
         resp = self.get(f"{self.base}/realms/{quote(realm)}")
-        return resp.status == 200 and '"realm"' in resp.text
+        if resp.status == 200 and '"realm"' in resp.text:
+            return True
+        # a reverse proxy may hide the realm's own address and still pass the sign-in endpoints
+        resp = self.get(f"{self.base}/realms/{quote(realm)}/.well-known/openid-configuration")
+        return resp.status == 200 and '"issuer"' in resp.text and "/realms/" in resp.text
 
     def realm_facts(self, realm):
         root = f"{self.base}/realms/{quote(realm)}"
@@ -151,15 +157,19 @@ class Probe:
         facts["grant_types"] = config.get("grant_types_supported", [])
         facts["registration_endpoint"] = config.get("registration_endpoint")
         facts["discovery"] = resp.status
-        account = f"{self.origin}{root}/account/"
-        page = self.get(f"{root}/protocol/openid-connect/auth?" + urlencode(
-            dict(client_id="account-console", response_type="code", scope="openid", redirect_uri=account, **PKCE)))
-        facts["login_page"] = {"status": page.status, **page_facts(page.text)}
-        facts["headers"] = {name: page.headers.get(name, "") for name in (
-            "strict-transport-security", "x-frame-options", "content-security-policy", "x-content-type-options")}
+        facts.update(self.login_page(realm, "account-console", f"{self.origin}{root}/account/"))
         resp = self.get(f"{root}/protocol/saml/descriptor")
         facts["saml"] = resp.status == 200 and "EntityDescriptor" in resp.text
         return facts
+
+    def login_page(self, realm, client, redirect):
+        """Opens the sign-in page through one client and reads what it offers."""
+        page = self.get(f"{self.base}/realms/{quote(realm)}/protocol/openid-connect/auth?" + urlencode(
+            dict(client_id=client, response_type="code", scope="openid", redirect_uri=redirect, **PKCE)))
+        return {"login_page": {"status": page.status, "through": client, **page_facts(page.text)},
+                "headers": {name: page.headers.get(name, "") for name in (
+                    "strict-transport-security", "x-frame-options", "content-security-policy",
+                    "x-content-type-options")}}
 
     # -- client ----------------------------------------------------------------------------------------------
     def _auth(self, realm, client, redirect, response_type="code", pkce=True):
@@ -182,6 +192,8 @@ class Probe:
             outcome = "bad_redirect"
         elif resp.status in (301, 302, 303):
             outcome = "elsewhere"           # sent on to an identity provider or another page
+        elif resp.status == 400:
+            outcome = "rejected"            # refused, with wording this tool does not know (a custom theme)
         else:
             outcome = "other"
         return {"outcome": outcome, "status": resp.status, "error": facts["error"] or redirect_error,
@@ -189,20 +201,9 @@ class Probe:
 
     def client_facts(self, realm, client, known_redirect=None, token_only=False):
         facts = {"id": client, "realm": realm, "exists": None}
-        if not token_only:
-            first = self._auth(realm, client, FOREIGN_REDIRECT)
-            facts["foreign_redirect"] = first
-            if first["outcome"] == "no_client":
-                facts["exists"] = False
-                return facts
-            facts["exists"] = True
-            facts["any_redirect"] = first["outcome"] in ("login", "redirect", "elsewhere")
-            facts["local_redirects"] = []
-            if not facts["any_redirect"]:
-                for local in LOCAL_REDIRECTS:
-                    if self._auth(realm, client, local)["outcome"] in ("login", "redirect", "elsewhere"):
-                        facts["local_redirects"].append(local)
-        # one sign-in attempt for a user that does not exist: tells whether the password grant is switched on
+        # One sign-in attempt for a user that does not exist. The answer is JSON with fixed error codes, so it reads
+        # the same whatever theme the sign-in pages use: it tells whether the client exists, whether it needs a
+        # secret, and whether the password grant is switched on.
         user = "kc-check-" + secrets.token_hex(6)
         resp = self.post(f"{self.base}/realms/{quote(realm)}/protocol/openid-connect/token",
                          dict(grant_type="password", client_id=client, username=user, password=secrets.token_hex(8)))
@@ -210,16 +211,35 @@ class Probe:
             answer = json.loads(resp.text)
         except ValueError:
             answer = {}
+        if not isinstance(answer, dict):
+            answer = {}
         description = answer.get("error_description", "")
-        if answer.get("error") == "invalid_grant":
-            facts["password_grant"], facts["public"] = True, True
-        elif "direct access grants" in description:
-            facts["password_grant"], facts["public"] = False, True
-        elif answer.get("error") in ("unauthorized_client", "invalid_client"):
-            facts["password_grant"], facts["public"] = None, False     # needs a client secret, or does not exist
-        else:
-            facts["password_grant"], facts["public"] = None, None
         facts["token_answer"] = {"status": resp.status, "error": answer.get("error"), "description": description}
+        if answer.get("error") == "invalid_client":
+            facts["exists"] = False
+            return facts
+        if answer.get("error") == "invalid_grant":
+            facts["exists"], facts["password_grant"], facts["public"] = True, True, True
+        elif "direct access grants" in description:
+            facts["exists"], facts["password_grant"], facts["public"] = True, False, True
+        elif answer.get("error") == "unauthorized_client":
+            facts["exists"], facts["password_grant"], facts["public"] = True, None, False    # needs a client secret
+        else:
+            facts["password_grant"], facts["public"] = None, None      # blocked or unreadable: nothing is claimed
+        if not token_only:
+            first = self._auth(realm, client, FOREIGN_REDIRECT)
+            facts["foreign_redirect"] = first
+            if first["outcome"] == "no_client":
+                facts["exists"] = False
+                return facts
+            if facts["exists"] is None and first["outcome"] in ("login", "redirect", "bad_redirect"):
+                facts["exists"] = True
+            facts["any_redirect"] = first["outcome"] in ("login", "redirect", "elsewhere")
+            facts["local_redirects"] = []
+            if not facts["any_redirect"] and facts["exists"]:
+                for local in LOCAL_REDIRECTS:
+                    if self._auth(realm, client, local)["outcome"] in ("login", "redirect", "elsewhere"):
+                        facts["local_redirects"].append(local)
         facts["any_origin"] = False
         if facts["public"]:
             # the same request as a foreign website would send it: Keycloak refuses it ("Invalid origin") unless the

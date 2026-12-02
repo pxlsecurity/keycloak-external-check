@@ -89,7 +89,8 @@ Without a realm name the tool checks the server itself and the `master` realm. `
 | KC-15 | Low | Built-in `admin-cli` client accepts password sign-in | As KC-02, for the client Keycloak creates in every realm |
 | INFO-01 | Info | What is visible from outside | Realms, clients (and whether each needs a secret), identity providers, password reset, SAML, build identifier |
 
-Client IDs can be confirmed from outside because Keycloak answers "Client not found" for one that does not exist.
+Client IDs can be confirmed from outside because the token endpoint answers `invalid_client` for one that does not
+exist.
 The built-in clients `account`, `account-console`, `security-admin-console` and `admin-cli` are always checked.
 
 ### Implicit flow and PKCE need one accepted redirect address
@@ -128,9 +129,10 @@ docker compose -f lab/docker-compose.yml down -v
 
 ## Limits
 
-- Written and tested against Keycloak 26.8. The checks rely on the wording of Keycloak's own answers; a much older
-  version, a translated or heavily customised sign-in theme, or a product built on Keycloak may answer differently.
-  A check that cannot read the answer reports nothing; it does not guess.
+- Written against Keycloak 26.8 in the lab, and run once on a production installation with a custom sign-in theme
+  behind a reverse proxy. Client checks read the token endpoint's error codes and the redirects, which a theme does
+  not change. A much older version, or a product built on Keycloak, may still answer differently; a check that
+  cannot read the answer reports nothing and does not guess.
 - It sees only what an outsider sees. Brute force detection, password policy, second-factor rules, token lifetimes
   and role mappings need an administrator's view and are not checked.
 - It does not test dynamic client registration, because the only real test would create a client.

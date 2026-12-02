@@ -153,7 +153,7 @@ def analyze(snapshot):
     items = []
     for r in realms:
         headers = r.get("headers") or {}
-        if r.get("login_page", {}).get("status") != 200:
+        if not r.get("login_page", {}).get("login_form"):
             continue
         missing = []
         if host.scheme == "https" and not headers.get("strict-transport-security"):
@@ -205,6 +205,11 @@ def not_checked(snapshot):
             if c.get("exists") and c.get("flow_checks") is False and c["id"] not in BUILT_IN:
                 notes.append(f"realm {r['name']}, client {c['id']}: implicit flow and PKCE were not checked, because "
                              f"they need one redirect address the client accepts (pass --redirect {c['id']}=URL)")
+    for r in snapshot["realms"]:
+        if not r.get("login_page", {}).get("login_form") and r["name"] != "master":
+            notes.append(f"realm {r['name']}: the sign-in page could not be opened, so self-registration, password "
+                         "reset, identity providers and response headers were not checked (paste the address of the "
+                         "sign-in page, or pass --redirect CLIENT=URL)")
     notes.append("Brute force detection, password policy and second-factor rules: these cannot be seen without "
                  "signing in or sending repeated failed sign-ins, which this tool does not do")
     if not snapshot.get("user_checks"):

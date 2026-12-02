@@ -20,12 +20,14 @@ class FakeKeycloak:
     """realms: {name: {"registration": bool, "reset": bool, "idps": [...], "clients": {id: {...}}, "users": [...]}}"""
 
     def __init__(self, realms, base="", admin=True, master=True, headers=True, issuer_host=None, metrics=False,
-                 enumerable=False):
+                 enumerable=False, hide_realm_root=False, themed=False):
         self.realms = dict(realms)
         if master:
             self.realms.setdefault("master", {"clients": {}})
         self.base, self.admin, self.headers, self.issuer_host = base, admin, headers, issuer_host
         self.metrics, self.enumerable = metrics, enumerable
+        self.hide_realm_root = hide_realm_root
+        self.themed = themed            # a custom theme: error pages say something else than Keycloak's own
         self.requests = []
         outer = self
 
@@ -102,6 +104,8 @@ class FakeKeycloak:
             return h._send(404, '{"error":"Realm does not exist"}', "application/json")
         rest = "/".join(segments[2:])
         config = self.realms[realm]
+        if rest == "" and self.hide_realm_root:
+            return h._send(301, "<html>Moved</html>", headers={"Location": "/"})
         if rest == "":
             return h._send(200, json.dumps({"realm": realm, "public_key": "MIIB"}), "application/json")
         if rest == ".well-known/openid-configuration":
@@ -120,11 +124,15 @@ class FakeKeycloak:
     def _auth(self, h, realm, config, query):
         get = lambda name: (query.get(name) or [""])[0]
         client = self._client(realm, get("client_id"))
+        if client is not None and client.get("disabled"):
+            return h._send(400, ERROR.format(realm=realm, text="Client disabled."))
         if client is None:
-            return h._send(400, ERROR.format(realm=realm, text="Client not found."))
+            return h._send(400, ERROR.format(realm=realm, text="This sign-in link is not valid." if self.themed
+                                             else "Client not found."))
         uri = get("redirect_uri")
         if not self._redirect_ok(realm, client, uri):
-            return h._send(400, ERROR.format(realm=realm, text="Invalid parameter: redirect_uri"))
+            return h._send(400, ERROR.format(realm=realm, text="This sign-in link is not valid." if self.themed
+                                             else "Invalid parameter: redirect_uri"))
         mark = "#" if "token" in get("response_type") else "?"
         if "token" in get("response_type") and not client.get("implicit"):
             return h._send(302, headers={"Location": uri + "#error=unauthorized_client&error_description=Client+is+not"

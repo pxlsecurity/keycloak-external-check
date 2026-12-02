@@ -57,6 +57,10 @@ class Parsing(unittest.TestCase):
         facts = page_facts('<div id="kc-error-message">\n <p class="instruction">Invalid parameter: redirect_uri</p></div>')
         self.assertEqual(facts["error"], "Invalid parameter: redirect_uri")
         self.assertFalse(facts["login_form"])
+        themed = page_facts('<form action="https://sso.example.com/realms/a/login-actions/authenticate?session_code=x">'
+                            '<input name="email"></form><a href="/realms/a/broker/google/login?x=1">Google</a>')
+        self.assertTrue(themed["login_form"])               # a custom theme without the usual field names
+        self.assertEqual(themed["identity_providers"], ["google"])
 
 
 class WeakServer(unittest.TestCase):
@@ -160,6 +164,44 @@ class Variants(unittest.TestCase):
             kc.close()
         self.assertEqual(code, 0, err)
         self.assertIn("none found", err)
+
+    def test_realm_behind_a_proxy_that_hides_its_own_address(self):
+        kc = FakeKeycloak(WEAK, master=False, admin=False, hide_realm_root=True)
+        try:
+            code, report, err, _ = run([kc.url + "/realms/shop/protocol/openid-connect/auth?client_id=shop-web"])
+        finally:
+            kc.close()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(ids(report)["KC-01"]["items"], ["realm shop, client shop-web"])
+
+    def test_custom_theme_does_not_invent_clients(self):
+        kc = FakeKeycloak(WEAK, themed=True)
+        try:
+            code, report, err, _ = run([kc.url, "--realm", "shop", "--client", "shop-web", "--client", "shop-mobile",
+                                        "--client", "ghost", "--guess"])
+        finally:
+            kc.close()
+        info = " | ".join(ids(report)["INFO-01"]["items"])
+        self.assertIn("client 'ghost' not found", err)
+        self.assertNotIn("ghost", info)
+        self.assertNotIn("grafana", info)
+        self.assertIn("shop-mobile (public)", info)
+        self.assertEqual(ids(report)["KC-01"]["items"], ["realm shop, client shop-web"])
+        self.assertEqual(ids(report)["KC-02"]["items"], ["realm shop, client shop-web"])
+
+    def test_sign_in_page_is_read_through_another_client_when_the_account_console_is_off(self):
+        realms = json.loads(json.dumps(WEAK))
+        realms["shop"]["clients"]["account-console"] = {"public": True, "disabled": True}
+        kc = FakeKeycloak(realms)
+        try:
+            code, report, err, _ = run([kc.url + "/realms/shop/protocol/openid-connect/auth?client_id=shop-mobile"
+                                        "&redirect_uri=https://app.example.com/cb"])
+            self.assertEqual(ids(report)["KC-05"]["items"], ["realm shop"])
+            code, report, err, _ = run([kc.url, "--realm", "shop", "--client", "shop-mobile"])
+            self.assertNotIn("KC-05", ids(report))
+            self.assertIn("the sign-in page could not be opened", " ".join(report["not_checked"]))
+        finally:
+            kc.close()
 
     def test_guessing_finds_common_names(self):
         kc = FakeKeycloak({"internal": {"clients": {"grafana": {"public": True, "redirects": ["*"]}}}})

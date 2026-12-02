@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from . import __version__
 from .checks import SEVERITIES, analyze
 from .httpc import Client
-from .probe import BUILT_IN_CLIENTS, GUESS_CLIENTS, GUESS_REALMS, Probe, parse_target
+from .probe import BUILT_IN_CLIENTS, FOREIGN_REDIRECT as FOREIGN, GUESS_CLIENTS, GUESS_REALMS, Probe, parse_target
 from .report import summary_counts, to_html, to_json, to_markdown
 
 
@@ -82,9 +82,16 @@ def collect(args):
                 if client in user_clients:
                     say(f"  realm {name}: client '{client}' not found")
                 continue
-            if client == "admin-cli":
-                found["exists"] = found["password_grant"] is not None or None
             facts["clients"].append(found)
+        if not facts["login_page"].get("login_form"):
+            # the built-in account console may be switched off: read the sign-in page through another client
+            for found in facts["clients"]:
+                usable = FOREIGN if found.get("any_redirect") else redirects.get(found["id"])
+                if usable and found.get("exists"):
+                    again = probe.login_page(name, found["id"], usable)
+                    if again["login_page"].get("login_form"):
+                        facts.update(again)
+                        break
         if args.known_user and name != "master":
             target = next((c["id"] for c in facts["clients"] if c.get("password_grant")), None)
             if target:
