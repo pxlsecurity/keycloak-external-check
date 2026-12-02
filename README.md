@@ -1,7 +1,5 @@
 # keycloak-external-check
 
-[![tests](https://github.com/pxlsecurity/keycloak-external-check/actions/workflows/tests.yml/badge.svg)](https://github.com/pxlsecurity/keycloak-external-check/actions/workflows/tests.yml)
-
 What can an outsider learn about, and do to, your Keycloak? A read-only review that needs no account.
 
 Keycloak is the sign-in service in front of many applications, and most of its weak spots are settings, not bugs:
