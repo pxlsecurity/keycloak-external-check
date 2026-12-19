@@ -1,6 +1,7 @@
 """Small HTTP client on the standard library: no redirects, optional proxy, rate limit."""
 
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +37,7 @@ class Client:
         self.interval = 1.0 / rate if rate and rate > 0 else 0.0
         self.timeout = timeout
         self._last = 0.0
+        self._lock = threading.Lock()
         handlers = [_NoRedirect()]
         if proxy:
             handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
@@ -50,10 +52,16 @@ class Client:
         self.sent = 0
 
     def _wait(self):
-        gap = self.interval - (time.monotonic() - self._last)
-        if gap > 0:
-            time.sleep(gap)
-        self._last = time.monotonic()
+        # Reserve the next send slot under a lock, then sleep outside it. Threads sharing
+        # one client queue behind each other, so together they never exceed the rate.
+        if self.interval <= 0:
+            return
+        with self._lock:
+            scheduled = max(time.monotonic(), self._last + self.interval)
+            self._last = scheduled
+        delay = scheduled - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
 
     def send(self, method, url, headers=None, body=None):
         self._wait()
