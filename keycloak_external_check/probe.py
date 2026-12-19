@@ -11,6 +11,7 @@ import secrets
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 FOREIGN_REDIRECT = "https://kc-check.invalid/cb"      # .invalid never resolves (RFC 2606)
+FOREIGN_REDIRECT_HTTP = "http://kc-check.invalid/cb"  # catches "http://*", which accepts any plain-HTTP host
 FOREIGN_ORIGIN = "https://kc-check.invalid"
 LOCAL_REDIRECTS = ["http://localhost:3000/cb", "http://127.0.0.1/cb"]
 PKCE = {"code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", "code_challenge_method": "S256"}
@@ -234,11 +235,17 @@ class Probe:
                 return facts
             if facts["exists"] is None and first["outcome"] in ("login", "redirect", "bad_redirect"):
                 facts["exists"] = True
-            facts["any_redirect"] = first["outcome"] in ("login", "redirect", "elsewhere")
+            accepted = ("login", "redirect", "elsewhere")
+            facts["any_redirect"] = first["outcome"] in accepted
+            facts["any_redirect_uri"] = FOREIGN_REDIRECT if facts["any_redirect"] else None
+            if not facts["any_redirect"] and facts["exists"]:
+                # Keycloak treats a trailing * as a prefix, so "http://*" accepts every plain-HTTP host but not https
+                if self._auth(realm, client, FOREIGN_REDIRECT_HTTP)["outcome"] in accepted:
+                    facts["any_redirect"], facts["any_redirect_uri"] = True, FOREIGN_REDIRECT_HTTP
             facts["local_redirects"] = []
             if not facts["any_redirect"] and facts["exists"]:
                 for local in LOCAL_REDIRECTS:
-                    if self._auth(realm, client, local)["outcome"] in ("login", "redirect", "elsewhere"):
+                    if self._auth(realm, client, local)["outcome"] in accepted:
                         facts["local_redirects"].append(local)
         facts["any_origin"] = False
         if facts["public"]:
@@ -251,7 +258,7 @@ class Probe:
                                    and again.headers.get("access-control-allow-origin", "") == FOREIGN_ORIGIN)
         if token_only:
             return facts
-        usable = FOREIGN_REDIRECT if facts["any_redirect"] else known_redirect
+        usable = facts.get("any_redirect_uri") or known_redirect
         facts["flow_checks"] = bool(usable)
         if usable:
             implicit = self._auth(realm, client, usable, response_type="token")

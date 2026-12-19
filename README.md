@@ -70,7 +70,7 @@ Without a realm name the tool checks the server itself and the `master` realm. `
 
 | ID | Severity | Finding | How it is seen from outside |
 |---|---|---|---|
-| KC-01 | High | Clients that accept any redirect address | The sign-in page opens for a redirect address on a domain that cannot exist (`kc-check.invalid`) |
+| KC-01 | High | Clients that accept any redirect address | The sign-in page opens for a redirect address on a domain that cannot exist (`https://kc-check.invalid/...`, then `http://kc-check.invalid/...` if the first is refused, which catches `http://*`) |
 | KC-12 | High | Sign-in served without encryption | The server answers over plain HTTP (not reported for this machine's own address) |
 | KC-02 | Medium | Password sign-in outside the browser on public clients | The token endpoint answers "invalid user credentials" for a user that does not exist, and not "client not allowed" |
 | KC-03 | Medium | Administrator sign-in reachable from this network | The same answer from the `master` realm for the built-in `admin-cli` client |
@@ -81,7 +81,7 @@ Without a realm name the tool checks the server itself and the `master` realm. `
 | KC-14 | Medium | Sign-in answers reveal which users exist | With `--known-user`: the answer for that user differs from the answer for a user that does not exist |
 | KC-06 | Low | Implicit flow enabled | A request for a token in the address bar reaches the sign-in page |
 | KC-07 | Low | PKCE not required on public clients | A sign-in request without a code challenge reaches the sign-in page |
-| KC-10 | Low | Redirect to the user's own computer accepted | `http://localhost:3000/...` or `http://127.0.0.1/...` is accepted as redirect address |
+| KC-10 | Low | Redirect to the user's own computer accepted | `http://localhost:3000/...` or `http://127.0.0.1/...` is accepted as redirect address (only checked when KC-01 does not apply) |
 | KC-11 | Low | Issuer address differs from the address used | The discovery document names another host, port or scheme |
 | KC-13 | Low | Protective response headers missing on the sign-in page | Keycloak's default headers are absent |
 | KC-15 | Low | Built-in `admin-cli` client accepts password sign-in | As KC-02, for the client Keycloak creates in every realm |

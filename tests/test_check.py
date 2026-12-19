@@ -232,6 +232,42 @@ class Variants(unittest.TestCase):
         self.assertIn("Account is not fully set up", found["KC-14"]["items"][0])
 
 
+class RedirectPatterns(unittest.TestCase):
+    """KC-01 must catch a wildcard in either scheme; KC-10 only when foreign addresses are refused."""
+
+    def findings_for(self, redirects):
+        kc = FakeKeycloak({"shop": {"clients": {"app": {"public": True, "redirects": redirects, "pkce": True}}}},
+                          admin=False, master=False)
+        try:
+            code, report, err, _ = run([kc.url, "--realm", "shop", "--client", "app"])
+        finally:
+            kc.close()
+        self.assertIsNotNone(report, err)
+        return ids(report)
+
+    def test_any_plain_http_host_is_kc01(self):
+        found = self.findings_for(["http://*"])
+        self.assertEqual(found["KC-01"]["severity"], "high")
+        self.assertEqual(found["KC-01"]["items"], ["realm shop, client app"])
+        self.assertNotIn("KC-10", found)
+
+    def test_localhost_only_is_kc10(self):
+        found = self.findings_for(["http://localhost:3000/*"])
+        self.assertNotIn("KC-01", found)
+        self.assertEqual(found["KC-10"]["items"], ["realm shop, client app: http://localhost:3000/cb"])
+
+    def test_any_https_host_and_star_are_kc01(self):
+        for redirects in (["https://*"], ["*"]):
+            found = self.findings_for(redirects)
+            self.assertEqual(found["KC-01"]["items"], ["realm shop, client app"], redirects)
+            self.assertNotIn("KC-10", found, redirects)
+
+    def test_specific_https_address_is_neither(self):
+        found = self.findings_for(["https://app.example.com/*"])
+        self.assertNotIn("KC-01", found)
+        self.assertNotIn("KC-10", found)
+
+
 @unittest.skipUnless(os.environ.get("KCX_LAB"), "set KCX_LAB=http://127.0.0.1:8085 to run against the Docker lab")
 class Lab(unittest.TestCase):
     def test_lab(self):
